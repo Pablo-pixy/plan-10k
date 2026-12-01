@@ -371,10 +371,17 @@ function segRows(log){
   var rows=((log&&log.segs)||[]).map(function(r){return {km:num(r.km),pace:num(r.pace),rest:num(r.rest),autoKm:false,autoPace:false};});
   var ref=log&&log.ref,n=rows.length;
   if(ref&&n>=2){
-    var last=rows[n-1],other=0,otherT=0,ok=true;rows.slice(0,-1).forEach(function(r){other+=r.km;otherT+=r.km*r.pace;if(!(r.km&&r.pace))ok=false;});
+    var last=rows[n-1],other=0;rows.slice(0,-1).forEach(function(r){other+=r.km;});
     if(!last.km&&num(ref.km)-other>0.05){last.km=Math.round((num(ref.km)-other)*100)/100;last.autoKm=true;}
-    /* ritmo del último tramo: el que hace cuadrar el tiempo total apuntado */
-    if(!last.pace&&num(ref.pace)&&last.km){var pc=ok?(num(ref.km)*num(ref.pace)-otherT)/last.km:num(ref.pace);last.pace=Math.round((pc>=150&&pc<=900)?pc:num(ref.pace));last.autoPace=true;}
+    /* tramos con km y sin ritmo: reparten el tiempo que falta para cuadrar con el total apuntado */
+    if(num(ref.pace)){
+      var knownT=0,missKm=0;
+      rows.forEach(function(r){if(r.km&&r.pace)knownT+=r.km*r.pace;else if(r.km)missKm+=r.km;});
+      if(missKm>0){
+        var pc=(num(ref.km)*num(ref.pace)-knownT)/missKm;if(!(pc>=150&&pc<=900))pc=num(ref.pace);
+        rows.forEach(function(r){if(r.km&&!r.pace){r.pace=Math.round(pc);r.autoPace=true;}});
+      }
+    }
   }
   return rows;
 }
@@ -472,6 +479,7 @@ function migrate(){
   for(k in L){l=L[k];if(!l)continue;
     if(l.min!=null||l.sec!=null){t=num(l.min)*60+num(l.sec);km=num(l.km);if(!(num(l.pace)>0)&&t>0&&km>0)l.pace=Math.round(t/km);delete l.min;delete l.sec;}}
   for(k in L){l=L[k];if(l&&l.reps){var rr=l.reps.filter(function(r){return r&&num(r.d)>0;});if(rr.length&&!l.segs)l.segs=rr.map(function(r){return {km:num(r.d)/1000,pace:num(r.t)>0?Math.round(num(r.t)/num(r.d)*1000):0,rest:0};});delete l.reps;}}
+  for(k in L){l=L[k];if(l&&l.segs&&l.segs.length&&!l.ref&&num(l.km)&&num(l.pace)&&l.segs.some(function(r){return !num(r.pace);}))l.ref={km:num(l.km),pace:num(l.pace)};}
   if(!state.moves)state.moves={};
   if(!state.extra)state.extra=[];
   if(!num(state.fcmax)){state.fcmax=String(fcTeo(DEFAULT_FORMULA,state.age));state.fcmaxSrc='teo-'+DEFAULT_FORMULA;}
@@ -537,12 +545,12 @@ function median(a){var b=a.slice().sort(function(x,y){return x-y;}),n=b.length;r
 function pacePlan(hist,ref,slow,E0){
   var fm=fcmax();
   var rec=hist.filter(function(h){return h.status==='done'&&h.sig>0&&diffDays(h.date,ref)<=28;}).slice(-4);
-  var E=E0,brake=false;
+  var E=E0,Er=E0,brake=false;
   if(rec.length>=2){
     var med=median(rec.map(function(h){return h.sig;}));
-    var gain=Math.max(0,E0-med)*0.6;
     var cap=E0*Math.min(0.08,0.01*Math.max(0,diffDays(START,ref))/7);
-    E=E0-Math.min(gain,cap);
+    E=E0-Math.min(Math.max(0,E0-med)*0.6,cap);   /* ritmos de entreno: prudente */
+    Er=E0-Math.min(Math.max(0,E0-med)*0.8,cap);  /* estimación del 10K: tu forma real */
   }
   if(fm){
     var hs=hist.filter(function(h){return h.status==='done'&&h.easy&&h.hr>0;}).slice(-3);
@@ -551,8 +559,9 @@ function pacePlan(hist,ref,slow,E0){
       if(avg/fm>0.85){brake=true;E=Math.max(E,E0);}
     }
   }
-  E*=slow;
-  return {P10:E,easy:[E*1.07,E*1.13],medio:[E*0.97,E*1.0],nsig:rec.length,brake:brake};
+  E*=slow;Er*=slow;
+  /* el freno por pulsaciones solo afecta a los ritmos de entreno, no a la estimación del 10K */
+  return {P10:E,P10race:Er,easy:[E*1.07,E*1.13],medio:[E*0.97,E*1.0],nsig:rec.length,brake:brake};
 }
 
 /* ====== Motor de adaptación ======
@@ -624,7 +633,7 @@ function compute(today){
     var pace=pacePlan(hist,ref,slow,E0);
     var time=num(log.pace)*km,hr=num(log.hr),sig=0,ssg=segSig(log,t),ST=segTotals(log);
     if(done&&ssg)sig=ssg;
-    else if(done&&time>0&&km>=3&&!BLK[t])sig=(time/km)*Math.pow(10/km,0.06)/effortK(t,hr)*(ST.n>=2&&ST.rest>0?1.02:1);
+    else if(done&&time>0&&km>=3&&(!BLK[t]||ST.n<2))sig=(time/km)*Math.pow(10/km,0.06)/effortK(BLK[t]?'suave':t,hr)*(ST.n>=2&&ST.rest>0?1.02:1); /* bloques corridos seguidos cuentan como carrera normal */
     info[s.id]={target:target,base:s.base.km,t:t,baseT:s.base.t,f:fEff,status:status,downgraded:downgraded,why:why,pace:pace,nrep:nrep};
     hist.push({date:s.date,status:status,km:km,target:target,hr:hr,sig:sig,easy:isEasy(t)});
     if(!paceNow&&status==='pending')paceNow=pace;
@@ -720,7 +729,7 @@ function runDesc(t,km,downgraded,P,nrep){
     case 'suave': d=k+' km a ritmo suave, sin forzar ('+e+' /km).'+hrTxt;break;
     case 'tirada': d=k+' km a ritmo suave ('+e+' /km).'+hrTxt+' Si cuesta, alterna 9 min corriendo y 1 min andando.';break;
     case 'rectas': d=k+' km suaves ('+e+' /km) y, al final, 4 rectas de 20 s progresivas, recuperando andando.'+hrTxt;break;
-    case 'race': d='Sal controlado los primeros 2 km a unos '+secToPace(P.P10*1.02)+' /km y aprieta solo si vas bien en los últimos 3 km.';break;
+    case 'race': d='Sal controlado los primeros 2 km a unos '+secToPace(P.P10race*1.02)+' /km y aprieta solo si vas bien en los últimos 3 km.';break;
     default: d=k+' km.';
   }
   return d;
@@ -752,7 +761,7 @@ function sTitle(s,I){
 function sSub(s,I){
   if(s.kind==='gym')return gymSub(s);
   var P=I.pace;
-  if(s.kind==='race')return '10 km · objetivo '+secToHMS(P.P10*10*0.99)+'–'+secToHMS(P.P10*10*1.02);
+  if(s.kind==='race')return '10 km · objetivo '+secToHMS(P.P10race*10*0.99)+'–'+secToHMS(P.P10race*10*1.02);
   if(s.extra)return (I.status==='done'?fmtKm(I.target)+' km · ':'Suave, a tu aire · ')+pr(P.easy)+' /km';
   if(BLK[I.t])return fmtKm(I.target)+' km · tramos a '+secToPace(P.P10*BLK[I.t].k)+' /km';
   return fmtKm(I.target)+' km · '+pr(P.easy)+' /km';
@@ -1115,16 +1124,16 @@ function statusLine(C,today){
   else if(R.cls==='bad'){dot='bad';txt='La tirada larga va justa para el 10K';}
   else if(S&&S.f<0.97){dot='warn';txt='Plan ajustado al '+Math.round(S.f*100)+' %';}
   else if(S&&S.f>1.03){dot='ok';txt='Vas por delante: plan ampliado al '+Math.round(S.f*100)+' %';}
-  else if(P&&P.nsig>=2&&P.P10<C.E0-1){dot='ok';txt='Ritmos en mejora';}
+  else if(P&&P.nsig>=2&&P.P10race<C.E0-1){dot='ok';txt='10K estimado en mejora';}
   var rows=[];
   if(S)rows.push(['Carga',S.reasons.join(' ')]);
   if(P){
     var r='Suave '+pr(P.easy)+' /km · medio '+pr(P.medio)+' /km.';
-    if(P.brake)r+=' Tus carreras suaves pasan del 85 % de tu FC máxima: los ritmos no suben hasta que las hagas más tranquilas.';
+    if(P.brake)r+=' Tus carreras suaves pasan del 85 % de tu FC máxima: los ritmos de entreno no suben hasta que las hagas más tranquilas. La estimación del 10K sí tiene en cuenta tus carreras fuertes.';
     else if(P.nsig<2)r+=' Se ajustarán cuando registres 2 carreras de 3 km o más con ritmo.';
-    else if(P.P10<C.E0-1)r+=' Tu 10K estimado ha bajado '+secToHMS((C.E0-P.P10)*10)+' desde el inicio.';
+    if(P.P10race<C.E0-1)r+=' Tu 10K estimado ha bajado '+secToHMS((C.E0-P.P10race)*10)+' desde el inicio.';
     rows.push(['Ritmos',r]);
-    rows.push(['10K','Estimado '+secToHMS(P.P10*10*0.99)+' – '+secToHMS(P.P10*10*1.02)+'. '+R.txt]);
+    rows.push(['10K','Estimado '+secToHMS(P.P10race*10*0.99)+' – '+secToHMS(P.P10race*10*1.02)+'. '+R.txt]);
   }
   return '<details class="card status"><summary><i class="dot '+dot+'"></i><span>'+esc(txt)+'</span><span class="chev">'+ic('right')+'</span></summary>'+rows.map(function(x){return '<div class="st"><span>'+x[0]+'</span><span>'+esc(x[1])+'</span></div>';}).join('')+'</details>';
 }
@@ -1287,7 +1296,7 @@ function segsView(s,I,log,T){
   if(T.n>=2){
     var tx='Total: '+fmtKm2(T.km)+' km a '+secToPace(T.pace)+' /km'+(T.rest?' · '+fmtKm(T.rest)+' min de descanso':'')+'.';
     if(B){var sg=segSig(log,I.t),dv2=sg?(sg-I.pace.P10)/I.pace.P10:0;tx+=' Tramos '+(dv2<=-0.01?'un '+Math.round(-dv2*100)+' % más rápidos que el objetivo':(dv2>=0.01?'un '+Math.round(dv2*100)+' % más lentos que el objetivo':'justo en el objetivo'))+'.';}
-    if(rows.some(function(r){return r.autoKm||r.autoPace;}))tx+=' El último tramo se completa con el total que tenías apuntado.';
+    if(rows.some(function(r){return r.autoKm||r.autoPace;}))tx+=' Los valores en gris se completan con el total que tenías apuntado.';
     h+='<p class="repsum">'+tx+'</p>';
   }else h+='<p class="repsum">Escribe los km y el ritmo de cada tramo (545 → 5:45) y los minutos de descanso entre ellos.</p>';
   return h;
@@ -1351,7 +1360,7 @@ function sheetView(C,today){
   var ro=bySeg?' readonly tabindex="-1"':'';
   h+='<div class="fields'+(bySeg?' calc':'')+'">';
   h+='<label class="fld"><span>Km'+(bySeg?' total':'')+'</span><input type="text" inputmode="decimal" autocomplete="off" data-date="'+s.id+'" data-field="km" value="'+(kmv>0?fmtKm2(kmv):'')+'" placeholder="'+fmtKm(I.target)+'"'+ro+'></label>';
-  h+='<label class="fld"><span>Ritmo medio</span><input type="text" inputmode="decimal" autocomplete="off" data-date="'+s.id+'" data-field="pace" value="'+(pv>0?secToPace(pv):'')+'" placeholder="'+secToPace(s.kind==='race'?P.P10:(P.easy[0]+P.easy[1])/2)+'"'+ro+'></label>';
+  h+='<label class="fld"><span>Ritmo medio</span><input type="text" inputmode="decimal" autocomplete="off" data-date="'+s.id+'" data-field="pace" value="'+(pv>0?secToPace(pv):'')+'" placeholder="'+secToPace(s.kind==='race'?P.P10race:(P.easy[0]+P.easy[1])/2)+'"'+ro+'></label>';
   h+='<label class="fld"><span>FC media</span><input type="text" inputmode="numeric" autocomplete="off" data-date="'+s.id+'" data-field="hr" value="'+(hrv>0?String(Math.round(hrv)):'')+'" placeholder="'+(fm?Math.round(fm*0.8):'ppm')+'"></label>';
   h+='</div>';
   var info=[],hot=false;
@@ -1370,7 +1379,7 @@ function sheetView(C,today){
 function youView(C,today){
   var S=computeStats(C,today),P=C.paceNow,h='',ini=(String(state.name||'?').trim()[0]||'?').toUpperCase();
   h+='<div class="card"><div class="prof"><span class="av2">'+esc(ini)+'</span><div><b>'+esc(state.name)+'</b><span>Objetivo: 10K el 31 de diciembre</span></div></div>';
-  h+='<div class="pills"><span class="pill run">10K estimado '+secToHMS(P.P10*10*0.99)+'–'+secToHMS(P.P10*10*1.02)+'</span><span class="pill">FC máx. '+(fcmax()||'–')+'</span><span class="pill">Suave '+pr(P.easy)+' /km</span></div></div>';
+  h+='<div class="pills"><span class="pill run">10K estimado '+secToHMS(P.P10race*10*0.99)+'–'+secToHMS(P.P10race*10*1.02)+'</span><span class="pill">FC máx. '+(fcmax()||'–')+'</span><span class="pill">Suave '+pr(P.easy)+' /km</span></div></div>';
   var avgPace=S.kmTime>0?S.secTot/S.kmTime:0,hrs=S.runs.filter(function(r){return r.hr>0;}),avgHr=hrs.length?Math.round(hrs.reduce(function(a,r){return a+r.hr;},0)/hrs.length):0;
   h+='<div class="secttl">Resumen</div><div class="tiles">';
   h+='<div class="tile"><b>'+fmtKm(S.kmTot)+'</b><span>km recorridos</span></div>';
@@ -1628,6 +1637,7 @@ document.getElementById('app').addEventListener('input',function(e){
   else if(f==='hr'){var w=Math.round(num(el.value));if(w>=60&&w<=230)log.hr=w;else delete log.hr;}
   else if(f==='seg-km'||f==='seg-pace'||f==='seg-rest'){
     var I=compute(todayStr()).info[d],lg=materialize(d,I),i=+el.getAttribute('data-i');
+    if(!lg.ref&&num(lg.km)&&num(lg.pace)&&segTotals(lg).n<2)lg.ref={km:num(lg.km),pace:num(lg.pace)};
     while(lg.segs.length<=i)lg.segs.push({km:0,pace:0,rest:0});
     if(f==='seg-km'){var kv=num(el.value);lg.segs[i].km=(kv>0&&kv<60)?kv:0;}
     else if(f==='seg-pace')lg.segs[i].pace=parsePaceIn(fmtClock(el));
