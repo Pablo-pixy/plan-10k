@@ -150,6 +150,27 @@ details.guide li{margin:6px 0}
 @keyframes up{from{transform:translateY(40px);opacity:.6}to{transform:none;opacity:1}}
 @keyframes fade{from{opacity:0}to{opacity:1}}
 @media (prefers-reduced-motion:reduce){.sheet,.sheet-bg{animation:none}}
+/* ====== Celebración ====== */
+.cele{position:fixed;inset:0;z-index:100;display:grid;place-items:center;padding:24px;background:rgba(18,26,24,.42);animation:fade .2s ease-out;overflow:hidden}
+.cele canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.cele .bal{position:absolute;bottom:-160px;width:64px;pointer-events:none;animation:rise var(--d,6s) cubic-bezier(.35,.1,.5,1) var(--w,0s) forwards}
+.cele .bal svg{display:block;width:100%;height:auto;animation:sway 2.6s ease-in-out infinite alternate}
+@keyframes rise{to{transform:translateY(calc(-100vh - 220px))}}
+@keyframes sway{from{transform:rotate(-6deg) translateX(-8px)}to{transform:rotate(6deg) translateX(8px)}}
+.cele-card{position:relative;z-index:2;width:min(360px,100%);background:#fff;border-radius:28px;padding:28px 22px 20px;text-align:center;box-shadow:0 20px 60px rgba(0,0,0,.22);animation:pop .45s cubic-bezier(.2,1.4,.4,1)}
+@keyframes pop{from{transform:scale(.6);opacity:0}to{transform:scale(1);opacity:1}}
+.cele-ic{width:72px;height:72px;margin:0 auto 12px;border-radius:50%;display:grid;place-items:center;background:var(--teal);color:#fff}
+.cele-ic.gym{background:var(--violet)} .cele-ic.race{background:var(--coral)}
+.cele-ic .ic{width:36px;height:36px;stroke-width:2.6}
+.cele-card h2{font-size:28px;margin:0 0 4px;letter-spacing:-.02em}
+.cele-card .what{color:var(--mut);font-size:16px;margin:0 0 16px}
+.cele-card .near{font-weight:700;font-size:17px;margin:0 0 10px}
+.cele-bar{height:12px;border-radius:99px;background:var(--teal-2);overflow:hidden;margin:0 0 8px}
+.cele-bar i{display:block;height:100%;width:var(--from);background:linear-gradient(90deg,var(--teal),#2bb3a3);border-radius:99px;transition:width 1.1s cubic-bezier(.3,.9,.3,1) .35s}
+.cele-card .meta{font-size:14px;color:var(--mut);margin:0 0 18px}
+.cele-card .btn{width:100%}
+@media (prefers-reduced-motion:reduce){.cele .bal,.cele canvas{display:none}.cele-card{animation:none}.cele-bar i{transition:none}}
+
 .handle{width:40px;height:5px;border-radius:999px;background:#cfd6d3;margin:0 auto 6px}
 .sh-x{position:absolute;top:12px;right:14px;width:36px;height:36px;border-radius:50%;background:var(--card);display:grid;place-items:center;color:var(--mut)}
 .sh-chips{display:flex;flex-wrap:wrap;gap:6px;margin:14px 48px 10px 0}
@@ -1550,7 +1571,63 @@ function render(){
     if(document.body&&document.body.classList)document.body.classList.toggle('lock',!!(ui.sheet||ui.addDay));
     var st=document.getElementById('wstrip');
     if(st&&st.querySelector){var on=st.querySelector('.chip.on');if(on)st.scrollLeft=on.offsetLeft-(st.clientWidth-on.offsetWidth)/2;}
+    checkCelebrate();
   }
+}
+
+
+/* ====== Celebración al completar una sesión ====== */
+var DONE_SEEN=null;
+function checkCelebrate(){
+  var now={},nw=[];
+  SESSIONS.forEach(function(x){if((state.logs[x.id]||{}).done){now[x.id]=1;if(DONE_SEEN&&!DONE_SEEN[x.id])nw.push(x);}});
+  var a=document.activeElement;
+  if(nw.length&&a&&(a.tagName==='INPUT'||a.tagName==='TEXTAREA'))return; /* espera a que termine de escribir */
+  DONE_SEEN=now;
+  if(nw.length===1)celebrate(nw[0]); /* varias a la vez = restaurar copia: sin fiesta */
+}
+function celebrate(s){
+  if(!document.body||!document.createElement)return;
+  var old=document.querySelector('.cele');if(old)old.remove();
+  var today=todayStr(),plan=SESSIONS.filter(function(x){return !x.extra&&x.kind!=='race';});
+  var done=plan.filter(function(x){return (state.logs[x.id]||{}).done;}).length,tot=plan.length,left=tot-done;
+  var dl=diffDays(today,RACE),k=s.kind,race=k==='race';
+  var title=race?'¡Lo has conseguido!':(left===0?'¡Plan completado!':['¡Enhorabuena!','¡Bien hecho!','¡Así se hace!','¡Otro más!'][done%4]);
+  var what=race?'Has corrido la San Silvestre. 10 km. Enorme.':(k==='gym'?'Sesión de gimnasio completada'+(s.extra?' (extra)':''):'Carrera completada'+(s.extra?' (extra)':''));
+  var near=race?'Meta cruzada 🎉':(left===0?'Ya solo queda la San Silvestre':'Un paso más cerca de correr la San Silvestre');
+  var meta=race?'':(done+' de '+tot+' entrenos del plan'+(left>0?' · faltan '+left:'')+(dl>0?' · '+dl+(dl===1?' día':' días')+' para el 31':(dl===0?' · ¡es hoy!':'')));
+  var pct=race?100:Math.round(100*done/tot),from=race?100:Math.round(100*Math.max(0,done-1)/tot);
+  var el=document.createElement('div');el.className='cele';el.setAttribute('role','dialog');el.setAttribute('aria-modal','true');el.setAttribute('aria-label',title);
+  var bal='',cols=['#0b8a7e','#7a5fc8','#e8664a','#f2b632','#2bb3a3','#e05a8a'];
+  for(var i=0;i<7;i++){var c=cols[i%cols.length],x=6+i*13+(i%2?4:-2);
+    bal+='<div class="bal" style="left:'+x+'%;--d:'+(5.2+(i%3)*0.9)+'s;--w:'+(i*0.18)+'s"><svg viewBox="0 0 64 150"><path d="M32 82 q-6 18 4 34 q8 14 -2 34" fill="none" stroke="#9aa6a3" stroke-width="1.5"/><ellipse cx="32" cy="38" rx="28" ry="34" fill="'+c+'"/><ellipse cx="22" cy="24" rx="7" ry="10" fill="#fff" opacity=".35"/><path d="M27 71 h10 l-5 9z" fill="'+c+'"/></svg></div>';}
+  el.innerHTML='<canvas></canvas>'+bal+'<div class="cele-card"><div class="cele-ic '+k+'">'+ic(race?'flag':(k==='gym'?'dumb':'check'))+'</div><h2>'+title+'</h2><p class="what">'+esc(what)+'</p><p class="near">'+esc(near)+'</p>'+
+    '<div class="cele-bar" role="progressbar" aria-valuenow="'+pct+'" aria-valuemin="0" aria-valuemax="100"><i style="--from:'+from+'%"></i></div>'+(meta?'<p class="meta">'+esc(meta)+'</p>':'<p class="meta"></p>')+
+    '<button class="btn" data-cele="x">¡Seguimos!</button></div>';
+  document.body.appendChild(el);
+  var bar=el.querySelector('.cele-bar i');setTimeout(function(){bar.style.width=pct+'%';},30);
+  var stop=false,close=function(){stop=true;el.remove();};
+  el.addEventListener('click',function(e){if(e.target===el||e.target.getAttribute('data-cele'))close();});
+  setTimeout(function(){var b=el.querySelector('[data-cele]');if(b&&b.focus)b.focus();},50);
+  try{if(navigator.vibrate)navigator.vibrate([25,40,25]);}catch(e){}
+  if(window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+  /* confeti */
+  var cv=el.querySelector('canvas'),cx=cv.getContext&&cv.getContext('2d');if(!cx)return;
+  var dpr=Math.min(2,window.devicePixelRatio||1),W=cv.width=innerWidth*dpr,H=cv.height=innerHeight*dpr,P=[],t0=performance.now();
+  function burst(x,y,n,dir){for(var j=0;j<n;j++){var a=dir+(Math.random()-.5)*1.1,v=(9+Math.random()*9)*dpr;
+    P.push({x:x,y:y,vx:Math.cos(a)*v,vy:Math.sin(a)*v,r:(4+Math.random()*5)*dpr,c:cols[j%cols.length],rot:Math.random()*6,vr:(Math.random()-.5)*.35,sh:j%3,life:1});}}
+  burst(0,H*0.75,90,-1.05);burst(W,H*0.75,90,-2.09);
+  setTimeout(function(){if(!stop)burst(W/2,H*0.45,110,-1.57);},450);
+  (function fr(t){
+    if(stop)return;cx.clearRect(0,0,W,H);
+    var el2=(t-t0)/1000;
+    P.forEach(function(p){p.vy+=0.32*dpr;p.vx*=0.985;p.vy*=0.985;p.x+=p.vx;p.y+=p.vy;p.rot+=p.vr;if(el2>3)p.life-=0.02;
+      cx.save();cx.globalAlpha=Math.max(0,p.life);cx.translate(p.x,p.y);cx.rotate(p.rot);cx.fillStyle=p.c;
+      if(p.sh===0)cx.fillRect(-p.r,-p.r*0.45,p.r*2,p.r*0.9);else if(p.sh===1){cx.beginPath();cx.arc(0,0,p.r*0.6,0,6.3);cx.fill();}else{cx.fillRect(-p.r*0.3,-p.r,p.r*0.6,p.r*2);}
+      cx.restore();});
+    P=P.filter(function(p){return p.life>0&&p.y<H+40;});
+    if(P.length||el2<1)requestAnimationFrame(fr);else cx.clearRect(0,0,W,H);
+  })(t0);
 }
 
 /* ====== Eventos ====== */
