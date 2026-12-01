@@ -311,6 +311,14 @@ th{font-size:12px;color:var(--mut);font-weight:600}
 .sbtn{height:42px;padding:0 16px;border-radius:999px;background:var(--field);font-weight:600;font-size:14px}
 .sbtn.pri{background:var(--teal);color:#fff}
 .sbtn.dng{background:var(--red-2);color:var(--red)}
+.bkbox{background:var(--field);border-radius:16px;padding:14px;display:flex;flex-direction:column;gap:8px}
+.bkbox b{font-size:15px}
+.set label.filebtn,.filebtn{position:relative;overflow:hidden;display:inline-flex;flex-direction:row;align-items:center;gap:0;height:42px;padding:0 16px;border-radius:999px;font-size:14px;font-weight:600;color:var(--ink);cursor:pointer}
+.bkbox .sbtn:not(.pri){background:var(--card)}
+.filebtn input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;-webkit-appearance:none;appearance:none}
+.filebtn:focus-within{box-shadow:0 0 0 2px var(--teal)}
+.bkrem{display:flex;flex-direction:column;gap:8px;border:1.5px solid var(--amber-2)}
+.bkrem b{font-size:16px}
 .seg7{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;margin-top:6px}
 .seg7 button{height:40px;border-radius:12px;background:var(--field);color:var(--mut);font-weight:700;font-size:14px}
 .seg7 button.on{background:var(--teal);color:#fff}
@@ -1131,6 +1139,68 @@ function statusLine(C,today){
   return '<details class="card status"><summary><i class="dot '+dot+'"></i><span>'+esc(txt)+'</span><span class="chev">'+ic('right')+'</span></summary>'+rows.map(function(x){return '<div class="st"><span>'+x[0]+'</span><span>'+esc(x[1])+'</span></div>';}).join('')+'</details>';
 }
 
+/* ====== Copias de seguridad ====== */
+var PERSIST={st:'?'};
+function askPersist(){
+  try{
+    if(!(navigator.storage&&navigator.storage.persist)){PERSIST.st='na';return;}
+    navigator.storage.persisted().then(function(p){
+      if(p){PERSIST.st='yes';return;}
+      return navigator.storage.persist().then(function(ok){PERSIST.st=ok?'yes':'no';});
+    }).catch(function(){PERSIST.st='no';}).then(function(){if(ui.tab==='you')render();});
+  }catch(e){PERSIST.st='na';}
+}
+function agoTxt(t){
+  var d=Math.floor((Date.now()-t)/864e5),dt=new Date(t),f=dt.getDate()+' '+MONTHS[dt.getMonth()];
+  return d<=0?'hoy':(d===1?'ayer':'hace '+d+' días ('+f+')');
+}
+function hasTraining(){for(var k in state.logs){if(state.logs[k]&&state.logs[k].done)return true;}return false;}
+function backupDue(){
+  if(!hasTraining())return false;
+  var now=Date.now();if(num(state.bkSnooze)>now)return false;
+  return !num(state.lastBackup)||now-num(state.lastBackup)>7*864e5;
+}
+function backupFile(){
+  var txt=JSON.stringify(state),name='plan10k-'+PROFILE_ID+'-'+todayStr()+'.txt';
+  function done(m){state.lastBackup=Date.now();state.bkSnooze=0;save();ui.msg=m;render();}
+  function dl(){
+    try{
+      var u=URL.createObjectURL(new Blob([txt],{type:'text/plain'})),a=document.createElement('a');
+      a.href=u;a.download=name;document.body.appendChild(a);a.click();
+      setTimeout(function(){URL.revokeObjectURL(u);a.remove();},1500);
+      done('Copia descargada: '+name+'. Guárdala en Drive o envíatela por WhatsApp.');
+    }catch(e){ui.msg='No se ha podido crear el archivo. Usa «Copiar como texto».';render();}
+  }
+  try{
+    var f=new File([txt],name,{type:'text/plain'});
+    if(navigator.canShare&&navigator.canShare({files:[f]})){
+      navigator.share({files:[f],title:'Copia Plan 10K'}).then(function(){done('Copia guardada: '+name+'.');},function(e){if(e&&e.name==='AbortError'){ui.msg='Copia cancelada: no se ha guardado.';render();}else dl();});
+      return;
+    }
+  }catch(e){}
+  dl();
+}
+function readRestore(file){
+  var fr=new FileReader();
+  fr.onload=function(){
+    try{
+      var o=JSON.parse(String(fr.result||'').trim());
+      if(!o||typeof o!=='object'||typeof o.logs!=='object')throw new Error('formato');
+      var n=0;for(var k in o.logs)if(o.logs[k]&&o.logs[k].done)n++;
+      var w=num(o.updatedAt)?new Date(num(o.updatedAt)):null;
+      ui.restore={obj:o,name:file.name,n:n,when:w?w.getDate()+' '+MONTHS[w.getMonth()]+' '+w.getFullYear():''};ui.msg='';
+    }catch(e){ui.restore=null;ui.msg='Ese archivo no es una copia del Plan 10K.';}
+    ui.open='datos';render();
+  };
+  fr.onerror=function(){ui.msg='No se ha podido leer el archivo.';ui.open='datos';render();};
+  fr.readAsText(file);
+}
+function backupBanner(){
+  if(!backupDue())return '';
+  var lb=num(state.lastBackup);
+  return '<div class="card bkrem"><b>'+(lb?'Hace '+Math.floor((Date.now()-lb)/864e5)+' días de tu última copia':'Guarda una copia de tus entrenos')+'</b><span class="small">Si se borran los datos del navegador, con la copia los recuperas en un momento.</span><div class="row2"><button class="sbtn pri" data-act="backupfile">Guardar copia</button><button class="sbtn" data-act="bksnooze">Más tarde</button></div></div>';
+}
+
 function todayView(C,today){
   var wi=curWeek(today),ag=weekAgg(wi,C,today),R=readiness(C,today),h='';
   h+='<div class="weekhead"><span>'+(today<START?'Empieza el '+shortDate(START):'Semana '+(wi+1)+' · '+weekRange(wi))+'</span></div>';
@@ -1156,6 +1226,7 @@ function todayView(C,today){
     var st=statusOf(s,today);
     bars+='<button class="'+sKind(s)+(st==='done'?' done':(st==='miss'?' miss':''))+(d===today?' tdy':'')+'" data-act="open" data-id="'+s.id+'" aria-label="'+DAYS[di]+': '+esc(s.kind==='gym'?sTitle(s):sTitle(s,C.info[s.id]))+'"><i>'+(st==='done'?ic('check'):(st==='miss'?'!':ic(s.kind==='gym'?'dumb':(s.kind==='race'?'flag':'shoe'))))+'</i><span>'+L7[di]+'</span></button>';
   }
+  h+=backupBanner();
   h+='<div class="card wdays"><div class="top2"><div><h2 style="margin:0 0 4px">Días de entreno</h2><div class="cnt">'+done+' <small>de '+tot2+'</small></div></div><span class="small">Esta semana</span></div><div class="bars">'+bars+'</div></div>';
   h+=statusLine(C,today);
   return h;
@@ -1354,13 +1425,24 @@ function youView(C,today){
   if(ui.msg2)h+='<span class="small">'+esc(ui.msg2)+'</span>';
   h+='</div></details>';
   /* datos */
-  var stx=CLOUD.st==='cloud'?'Guardado en tu cuenta de Claude y en este navegador.':'Guardado en este dispositivo. Ábrelo siempre desde el mismo móvil y navegador (o desde el icono de la pantalla de inicio).';
+  var stx=CLOUD.st==='cloud'?'Guardado en tu cuenta de Claude y en este navegador.':'Los datos se guardan en este móvil. Ábrelo siempre desde el mismo navegador o desde el icono de la pantalla de inicio.';
+  var lb=num(state.lastBackup),lbt=lb?'Última copia: '+agoTxt(lb)+'.':'Aún no has guardado ninguna copia.';
+  var pst=PERSIST.st==='yes'?'Protección del navegador activada: no borrará estos datos para liberar espacio.':(PERSIST.st==='no'?'El navegador no ha activado la protección de datos. Abrir la app desde el icono de la pantalla de inicio ayuda a que la conceda.':'');
   h+='<details'+(ui.open==='datos'?' open':'')+'><summary>Datos y copia de seguridad<span class="chev">'+ic('right')+'</span></summary><div class="body">';
-  h+='<span class="small">'+stx+' Haz una copia de vez en cuando y guárdala en Notas.</span>';
-  h+='<textarea id="bk" placeholder="Aquí aparecerá la copia, o pega una copia para importarla">'+esc(ui.backup)+'</textarea>';
-  h+='<div class="row2"><button class="sbtn pri" data-act="export">Generar copia</button><button class="sbtn" data-act="import">Importar</button><button class="sbtn dng" data-act="reset">'+(ui.confirm==='reset'?'Confirmar: borrar todo':'Borrar registros')+'</button></div>';
-  if(ui.confirm==='reset')h+='<div class="note bad">Se borrarán todos los entrenos registrados. Toca otra vez «Confirmar: borrar todo».</div>';
+  h+='<span class="small">'+stx+'</span>';
+  if(pst)h+='<span class="small">'+(PERSIST.st==='yes'?'✓ ':'')+pst+'</span>';
+  h+='<div class="bkbox"><b>'+lbt+'</b><span class="small">La copia es un archivo pequeño. Guárdalo en Drive, en Archivos o envíatelo por WhatsApp.</span>';
+  h+='<div class="row2"><button class="sbtn pri" data-act="backupfile">Guardar copia</button><label class="sbtn filebtn"><input type="file" accept=".txt,.json,text/plain,application/json" data-restore="1">Restaurar desde archivo</label></div></div>';
+  if(ui.restore){
+    var R0=ui.restore;
+    h+='<div class="note"><b>¿Restaurar esta copia?</b><br>'+esc(R0.name)+' · '+R0.n+' entrenos hechos'+(R0.when?' · guardada el '+esc(R0.when):'')+'. Sustituye lo que hay ahora en este móvil.<div class="row2" style="margin-top:10px"><button class="sbtn pri" data-act="restoreok">Restaurar</button><button class="sbtn" data-act="restorecancel">Cancelar</button></div></div>';
+  }
   if(ui.msg&&ui.open==='datos')h+='<span class="small" id="bk-msg">'+esc(ui.msg)+'</span>';
+  h+='<details class="txtbk"><summary class="small" style="padding:6px 0;font-weight:600">Copiar o pegar como texto</summary><div class="body" style="padding-top:8px">';
+  h+='<textarea id="bk" placeholder="Aquí aparecerá la copia, o pega una copia para importarla">'+esc(ui.backup)+'</textarea>';
+  h+='<div class="row2"><button class="sbtn" data-act="export">Copiar como texto</button><button class="sbtn" data-act="import">Importar texto</button></div></div></details>';
+  h+='<div class="row2"><button class="sbtn dng" data-act="reset">'+(ui.confirm==='reset'?'Confirmar: borrar todo':'Borrar registros')+'</button></div>';
+  if(ui.confirm==='reset')h+='<div class="note bad">Se borrarán todos los entrenos registrados. Toca otra vez «Confirmar: borrar todo».</div>';
   if(!storageOK&&CLOUD.st!=='cloud')h+='<div class="note bad">Este navegador no está guardando los datos (¿navegación privada?).</div>';
   h+='</div></details>';
   /* reglas */
@@ -1407,7 +1489,7 @@ function scheduleRender(){
 }
 function openDetails(){ /* recuerda qué apartado de Ajustes está abierto */
   if(typeof document.querySelectorAll!=='function')return;
-  var o=null;[].forEach.call(document.querySelectorAll('.set details'),function(d,i){if(d.open)o=['perfil','dias','datos','reglas'][i];});
+  var o=null;[].forEach.call(document.querySelectorAll('.set > details'),function(d,i){if(d.open)o=['perfil','dias','datos','reglas'][i];});
   ui.open=o;
 }
 document.getElementById('app').addEventListener('click',function(e){
@@ -1417,6 +1499,7 @@ document.getElementById('app').addEventListener('click',function(e){
   if(act==='noop')return;
   if(ui.confirm&&act!==ui.confirm)ui.confirm=null;
   if(ui.tab==='you')openDetails();
+  if(ui.tab==='you'&&(act==='backupfile'||act==='restoreok'||act==='restorecancel'||act==='export'||act==='import'))ui.open='datos';
   var id=el.getAttribute('data-id');
   if(act==='tab'){ui.tab=el.getAttribute('data-tab');ui.msg='';ui.msg2='';ui.picker=null;ui.patDraft=null;ui.sheet=null;if(ui.tab==='plan')ui.week=curWeek(todayStr());render();window.scrollTo(0,0);}
   else if(act==='goweek'){ui.week=+el.getAttribute('data-w');render();}
@@ -1489,19 +1572,25 @@ document.getElementById('app').addEventListener('click',function(e){
   else if(act==='fcteo'){
     var ff=el.getAttribute('data-f');state.fcmax=String(fcTeo(ff,state.age));state.fcmaxSrc='teo-'+ff;save();ui.msg='FC máxima teórica aplicada: '+state.fcmax+' ppm.';render();
   }
+  else if(act==='backupfile'){backupFile();}
+  else if(act==='bksnooze'){state.bkSnooze=Date.now()+3*864e5;save();render();}
+  else if(act==='restorecancel'){ui.restore=null;ui.msg='';render();}
+  else if(act==='restoreok'){
+    if(ui.restore){state=Object.assign(defaultState(),ui.restore.obj);migrate();state.lastBackup=Date.now();save();ui.msg='Copia restaurada: '+ui.restore.n+' entrenos.';ui.restore=null;render();}
+  }
   else if(act==='export'){
     ui.backup=JSON.stringify(state);ui.msg='Copia generada. Si no se ha copiado sola, toca el texto, selecciónalo todo y cópialo.';
     render();
     var ta=document.getElementById('bk');
     var sel=function(){if(ta){try{ta.focus();ta.select();}catch(err){}}};
-    try{navigator.clipboard.writeText(ui.backup).then(function(){var m=document.getElementById('bk-msg');if(m)m.textContent='Copia generada y copiada. Pégala en Notas para guardarla.';},sel);}catch(err){sel();}
+    try{navigator.clipboard.writeText(ui.backup).then(function(){state.lastBackup=Date.now();save();var m=document.getElementById('bk-msg');if(m)m.textContent='Copia copiada. Pégala en Notas para guardarla.';},sel);}catch(err){sel();}
   }
   else if(act==='import'){
     var ta2=document.getElementById('bk'),txt=ta2?ta2.value.trim():'';
     try{
       var o=JSON.parse(txt);
       if(!o||typeof o!=='object'||typeof o.logs!=='object')throw new Error('formato');
-      state=Object.assign(defaultState(),o);migrate();save();ui.backup='';ui.msg='Copia importada correctamente.';render();
+      state=Object.assign(defaultState(),o);migrate();state.lastBackup=Date.now();save();ui.backup='';ui.msg='Copia importada correctamente.';render();
     }catch(err){ui.msg='No se ha podido importar: el texto no es una copia válida.';ui.backup=txt;render();}
   }
   else if(act==='applypat'){
@@ -1561,6 +1650,11 @@ document.getElementById('app').addEventListener('change',function(e){
   var el=e.target;
   if(!el.getAttribute||!el.getAttribute('data-shot'))return;
   var f=el.files&&el.files[0];if(f)readShot(el.getAttribute('data-shot'),f);
+})
+;document.getElementById('app').addEventListener('change',function(e){
+  var el=e.target;
+  if(!el.getAttribute||!el.getAttribute('data-restore'))return;
+  var f=el.files&&el.files[0];if(f)readRestore(f);
 });
 document.getElementById('app').addEventListener('keydown',function(e){
   if(e.key==='Enter'&&e.target&&e.target.getAttribute&&e.target.getAttribute('data-field'))e.target.blur();
@@ -1571,6 +1665,7 @@ document.getElementById('app').addEventListener('keydown',function(e){
 load();
 render();
 try{cloudInit();}catch(e){}
+try{askPersist();}catch(e){}
 try{aiInit();}catch(e){}
 var lastDay=todayStr();
 setInterval(function(){var t=todayStr();if(t!==lastDay){lastDay=t;render();}},60000);
